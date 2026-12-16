@@ -1,0 +1,85 @@
+name: Kernel Memory Safety Research
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kernel-memory-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout research repository
+        uses: actions/checkout@v4
+
+      - name: Fetch relevant Linux kernel source
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/torvalds/linux.git linux
+          cd linux
+          git sparse-checkout set net/core net/ipv4 net/ipv6 net/xfrm crypto mm include/linux
+          git rev-parse HEAD | tee ../upstream-commit.txt
+
+      - name: Scan for memory ownership and packet-processing review points
+        run: |
+          cat > scan.py <<'PY'
+          import os, re
+          from pathlib import Path
+
+          ROOT = Path("linux")
+          RULES = {
+              "shared skb fragments": re.compile(r"SKBFL_SHARED_FRAG|skb_frag_page|skb_frag_t"),
+              "skb copy and zero-copy paths": re.compile(r"skb_copy|skb_clone|skb_copy_ubufs|zerocopy|zero.copy"),
+              "scatter-gather and page references": re.compile(r"skb_to_sgvec|sg_set_page|get_page\(|put_page\("),
+              "ESP/IPsec processing": re.compile(r"esp_input|esp_output|\bESP\b|xfrm"),
+              "page-cache and write protection": re.compile(r"page_cache|filemap|copy_on_write|\bCOW\b|mapping->"),
+          }
+
+          allowed = {".c", ".h"}
+          results = []
+          counts = {name: 0 for name in RULES}
+
+          for path in ROOT.rglob("*"):
+              if not path.is_file() or path.suffix not in allowed:
+                  continue
+              try:
+                  lines = path.read_text(errors="ignore").splitlines()
+              except OSError:
+                  continue
+              for i, line in enumerate(lines):
+                  for name, rx in RULES.items():
+                      if rx.search(line):
+                          counts[name] += 1
+                          if counts[name] <= 80:
+                              lo, hi = max(0, i-2), min(len(lines), i+3)
+                              excerpt = "\n".join(
+                                  f"{n+1}: {lines[n].rstrip()}" for n in range(lo, hi)
+                              )
+                              results.append((name, str(path), i+1, excerpt))
+
+          out = ["# Linux Kernel Memory-Safety Review Scan", "",
+                 "> Heuristic source scan only. A match is not proof of a vulnerability.", "",
+                 "## Match counts"]
+          for name, count in counts.items():
+              out.append(f"- **{name}:** {count} matching lines (maximum 80 excerpts shown)")
+          out += ["", "## Review points", ""]
+          for name, path, line, excerpt in results:
+              out += [f"### {name}", f"`{path}:{line}`", "```c", excerpt, "```", ""]
+          Path("kernel-audit-report.md").write_text("\n".join(out))
+          print("\n".join(out[:12]))
+          print(f"\nReport written. Total displayed excerpts: {len(results)}")
+          PY
+          python3 scan.py
+
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-memory-audit-report
+          path: |
+            kernel-audit-report.md
+            upstream-commit.txt
+          if-no-files-found: error
