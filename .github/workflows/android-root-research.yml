@@ -1,0 +1,219 @@
+name: Android Root Research - S938B
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Exact Samsung model"
+        required: true
+        default: "SM-S938B"
+        type: string
+      build:
+        description: "Build number"
+        required: true
+        default: "CP2A.260605.016.S938BXXSEDZL1"
+        type: string
+      baseband:
+        description: "Baseband version"
+        required: true
+        default: "S938BXXSEDZL1"
+        type: string
+      kernel:
+        description: "Kernel version string"
+        required: true
+        default: "6.6.127-android15-8-p51d15ae-abogkiS938BXXSEDZL1-4k"
+        type: string
+      android_version:
+        description: "Android version"
+        required: true
+        default: "17"
+        type: string
+      oneui:
+        description: "One UI version"
+        required: true
+        default: "9.0"
+        type: string
+      security_patch:
+        description: "Android security patch date (YYYY-MM-DD)"
+        required: true
+        default: "2026-12-05"
+        type: string
+      oem_unlocking:
+        description: "OEM unlocking option visibility"
+        required: true
+        default: "missing"
+        type: choice
+        options:
+          - missing
+          - visible_disabled
+          - visible_enabled
+      selinux:
+        description: "SELinux state"
+        required: true
+        default: "Enforcing"
+        type: choice
+        options:
+          - Enforcing
+          - Permissive
+          - Unknown
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-root-research-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  profile-and-triage:
+    name: Device profile and 100-point research checklist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEVICE_MODEL: ${{ inputs.model }}
+      DEVICE_BUILD: ${{ inputs.build }}
+      DEVICE_BASEBAND: ${{ inputs.baseband }}
+      DEVICE_KERNEL: ${{ inputs.kernel }}
+      ANDROID_VERSION: ${{ inputs.android_version }}
+      ONEUI_VERSION: ${{ inputs.oneui }}
+      SECURITY_PATCH: ${{ inputs.security_patch }}
+      OEM_UNLOCKING: ${{ inputs.oem_unlocking }}
+      SELINUX_STATE: ${{ inputs.selinux }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate read-only research report
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, json, datetime
+          from pathlib import Path
+
+          p = {
+              "model": os.getenv("DEVICE_MODEL", ""),
+              "build": os.getenv("DEVICE_BUILD", ""),
+              "baseband": os.getenv("DEVICE_BASEBAND", ""),
+              "kernel": os.getenv("DEVICE_KERNEL", ""),
+              "android_version": os.getenv("ANDROID_VERSION", ""),
+              "oneui": os.getenv("ONEUI_VERSION", ""),
+              "security_patch": os.getenv("SECURITY_PATCH", ""),
+              "oem_unlocking": os.getenv("OEM_UNLOCKING", ""),
+              "selinux": os.getenv("SELINUX_STATE", ""),
+          }
+
+          checks = []
+          def add(i, title, status, evidence, meaning):
+              checks.append({
+                  "id": f"R{i:03d}", "title": title, "status": status,
+                  "evidence": evidence, "meaning": meaning
+              })
+
+          # Ten automated checks validate the supplied profile only.
+          add(1, "Expected model identifier", "PASS" if p["model"] == "SM-S938B" else "REVIEW",
+              p["model"], "Confirms the supplied model string; it does not query the handset.")
+          add(2, "Build contains target model family", "PASS" if "S938B" in p["build"] else "REVIEW",
+              p["build"], "Checks build-string consistency only.")
+          add(3, "Baseband contains target model family", "PASS" if "S938B" in p["baseband"] else "REVIEW",
+              p["baseband"], "Checks baseband-string consistency only.")
+          add(4, "Kernel version format", "PASS" if re.match(r"^6\\.\\d+\\.\\d+", p["kernel"]) else "REVIEW",
+              p["kernel"], "Parses the supplied kernel version; no kernel code is executed.")
+          add(5, "Android version supplied", "PASS" if p["android_version"].isdigit() else "REVIEW",
+              p["android_version"], "Checks that an Android major version was supplied.")
+          add(6, "One UI version supplied", "PASS" if bool(p["oneui"]) else "REVIEW",
+              p["oneui"], "Checks that a One UI version was supplied.")
+          add(7, "Security patch date format", "PASS" if re.match(r"^\\d{4}-\\d{2}-\\d{2}$", p["security_patch"]) else "REVIEW",
+              p["security_patch"], "Validates date format only; confirm it on the phone.")
+          add(8, "OEM unlocking visibility", "REVIEW" if p["oem_unlocking"] == "missing" else "RECORDED",
+              p["oem_unlocking"], "Records the reported UI state; absence alone does not prove why unlocking is unavailable.")
+          add(9, "SELinux mode", "RECORDED" if p["selinux"] in ("Enforcing", "Permissive") else "REVIEW",
+              p["selinux"], "Records the reported mode; does not attempt to change policy.")
+          add(10, "Profile completeness", "PASS" if all(p.values()) else "REVIEW",
+              ", ".join(k for k,v in p.items() if not v) or "All input fields supplied",
+              "Checks input completeness, not exploitability.")
+
+          # Ninety research tasks are deliberately NOT_TESTED; no exploit is run.
+          topics = [
+              ("Kernel source and patch provenance", "Compare the exact Samsung kernel source tag and vendor patch history."),
+              ("Android security bulletin mapping", "Map the supplied patch level to applicable Android bulletin fixes."),
+              ("Samsung security bulletin mapping", "Check Samsung-specific CVE and component patch notes."),
+              ("Qualcomm component inventory", "Identify relevant chipset and firmware component versions from authoritative sources."),
+              ("Boot chain and Verified Boot", "Document boot-state and verified-boot properties from read-only device output."),
+              ("Rollback protection", "Document rollback indices and official downgrade restrictions without attempting downgrade."),
+              ("SELinux policy review", "Review policy version and denials from authorized diagnostic output; do not weaken enforcement."),
+              ("Knox and warranty state", "Document Knox state and implications of unauthorized boot-chain changes."),
+              ("AOSP compatibility comparison", "Compare corresponding AOSP release behavior without treating emulator results as handset results.")
+          ]
+          for i in range(11, 101):
+              topic, detail = topics[(i - 11) % len(topics)]
+              add(i, f"{topic} - research item {(i - 11) // len(topics) + 1}",
+                  "NOT_TESTED", "No device exploit or privilege-escalation test was run.",
+                  detail)
+
+          report = {
+              "generated_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "purpose": "Read-only Android device research and compatibility triage",
+              "device_profile": p,
+              "summary": {
+                  "total_items": len(checks),
+                  "automated_profile_checks": 10,
+                  "research_items_not_tested": 90,
+                  "exploit_attempts": 0,
+                  "root_attempts": 0
+              },
+              "checks": checks,
+              "limitations": [
+                  "This GitHub-hosted runner is a separate Linux machine, not the Samsung handset.",
+                  "The workflow does not obtain root on the runner or the phone.",
+                  "The workflow does not execute kernel exploits, bypass the bootloader, flash partitions, or modify device security settings.",
+                  "AOSP emulator results cannot establish exploitability on Samsung firmware.",
+                  "A NOT_TESTED item is not a pass or a fail."
+              ]
+          }
+
+          Path("research-report").mkdir(exist_ok=True)
+          Path("research-report/report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          lines = [
+              "# Android Root Research Report",
+              "",
+              f"Generated: {report['generated_utc']}",
+              "",
+              "## Device profile",
+          ]
+          lines += [f"- **{k}:** {v}" for k,v in p.items()]
+          lines += [
+              "",
+              "## Summary",
+              "- Total checklist items: 100",
+              "- Automated profile checks: 10",
+              "- Research items: 90 (NOT_TESTED)",
+              "- Exploit attempts: 0",
+              "- Root attempts: 0",
+              "",
+              "## Results",
+              "| ID | Check | Status | Evidence |",
+              "|---|---|---|---|"
+          ]
+          for c in checks:
+              evidence = c["evidence"].replace("|", "\\|").replace("\\n", " ")
+              lines.append(f"| {c['id']} | {c['title']} | **{c['status']}** | {evidence} |")
+          lines += [
+              "",
+              "## Important limitations",
+              "- This runner is not the Samsung phone.",
+              "- No kernel exploit, privilege escalation, bootloader bypass, flashing, or security-setting modification is performed.",
+              "- AOSP emulator results do not prove compatibility with Samsung firmware.",
+              "- NOT_TESTED means no test was performed; it is not a pass or fail."
+          ]
+          Path("research-report/report.md").write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+          print("Created 100-item read-only research report.")
+          print("No exploit or root attempts were performed.")
+          PY
+
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: s938b-android-root-research-report
+          path: research-report/
+          if-no-files-found: error
+          retention-days: 30
