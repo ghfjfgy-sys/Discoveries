@@ -1,0 +1,53 @@
+name: DirtyFrag Safe Kernel Check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/dirtyfrag-safe-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Record runner kernel and exposure surface
+        shell: bash
+        run: |
+          set -euxo pipefail
+          {
+            echo "=== RUNNER KERNEL ==="
+            uname -a
+            cat /etc/os-release
+            echo
+            echo "=== KERNEL CONFIG ==="
+            if [ -r /proc/config.gz ]; then
+              zcat /proc/config.gz | grep -E 'CONFIG_(XFRM|INET_ESP|IPV6_ESP|AF_RXRPC)=' || true
+            elif [ -r "/boot/config-$(uname -r)" ]; then
+              grep -E 'CONFIG_(XFRM|INET_ESP|IPV6_ESP|AF_RXRPC)=' "/boot/config-$(uname -r)" || true
+            else
+              echo "Kernel config not exposed by hosted runner"
+            fi
+            echo
+            echo "=== RELEVANT LOADED MODULES ==="
+            grep -E '^(esp4|esp6|rxrpc) ' /proc/modules || echo "None of esp4/esp6/rxrpc currently loaded"
+            echo
+            echo "=== RELEVANT MODULE FILES ==="
+            for m in esp4 esp6 rxrpc; do
+              modinfo "$m" 2>&1 | head -n 8 || true
+            done
+            echo
+            echo "=== VERSION-ONLY TRIAGE ==="
+            echo "DirtyFrag CVE-2026-43284 has upstream fixes in supported stable branches."
+            echo "A runner kernel version alone is not sufficient to determine vendor backports."
+            echo "This job does not load modules, send crafted packets, or attempt privilege escalation."
+          } | tee dirtyfrag-runner-report.txt
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: dirtyfrag-runner-report
+          path: dirtyfrag-runner-report.txt
+          retention-days: 7
