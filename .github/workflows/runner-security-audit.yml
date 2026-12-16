@@ -1,0 +1,73 @@
+name: Runner Security Audit
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/runner-security-audit.yml"
+      - "README.md"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Read-only runner inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Collect system and kernel information
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "## Kernel and OS"
+          uname -a
+          echo "Kernel release: $(uname -r)"
+          cat /etc/os-release || true
+
+          echo "## Kernel build"
+          cat /proc/version
+
+          echo "## Architecture"
+          uname -m
+
+          echo "## Identity and privileges"
+          id
+          if command -v sudo >/dev/null 2>&1; then
+            sudo -n -l || true
+          fi
+
+          echo "## Virtualization / container indicators"
+          systemd-detect-virt 2>/dev/null || true
+          cat /proc/1/cgroup || true
+
+          echo "## Selected kernel security settings"
+          for f in \
+            /proc/sys/kernel/unprivileged_bpf_disabled \
+            /proc/sys/kernel/kptr_restrict \
+            /proc/sys/kernel/dmesg_restrict \
+            /proc/sys/kernel/yama/ptrace_scope
+          do
+            if [ -r "$f" ]; then
+              printf '%s=' "$f"
+              cat "$f"
+            else
+              printf '%s=unavailable\\n' "$f"
+            fi
+          done
+
+          echo "## Memory summary"
+          grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo || true
+
+          echo "## CPU summary"
+          grep -m1 -E 'model name|Processor' /proc/cpuinfo || true
+
+          echo "## Mount overview"
+          findmnt -rn -o TARGET,FSTYPE,OPTIONS | head -80 || true
+
+          echo "## GitHub/runner environment variable names only"
+          env | cut -d= -f1 | sort | grep -E '^(CI|GITHUB_|RUNNER_|ACTIONS_)' || true
+
+          echo "## Audit timestamp (UTC)"
+          date -u
