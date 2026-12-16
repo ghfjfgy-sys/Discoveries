@@ -1,0 +1,48 @@
+name: MIMIC X Quality Gates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/mimic_x_router.py"
+      - "tests/test_mimic_x_router.py"
+      - ".agents/skills/**"
+      - "MIMIC-X-*.md"
+      - ".github/workflows/mimic-x-quality.yml"
+  pull_request:
+    paths:
+      - "scripts/mimic_x_router.py"
+      - "tests/test_mimic_x_router.py"
+      - ".agents/skills/**"
+      - "MIMIC-X-*.md"
+      - ".github/workflows/mimic-x-quality.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimic-x-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile router
+        run: python -m py_compile scripts/mimic_x_router.py tests/test_mimic_x_router.py
+      - name: Run router regression tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Validate project template and manual
+        run: |
+          test -s MIMIC-X-OPERATING-MANUAL.md
+          test -s MIMIC-X-PROJECT-TEMPLATE.md
+          test -s .agents/skills/mimic-x-core/SKILL.md
+          test -s .agents/skills/mimic-x-core/references/skill-routing.md
