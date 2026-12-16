@@ -36,7 +36,7 @@ on:
       security_patch:
         description: "Android security patch date (YYYY-MM-DD)"
         required: true
-        default: "2026-12-05"
+        default: "UNKNOWN"
         type: string
       oem_unlocking:
         description: "OEM unlocking option visibility"
@@ -116,13 +116,13 @@ jobs:
               p["build"], "Checks build-string consistency only.")
           add(3, "Baseband contains target model family", "PASS" if "S938B" in p["baseband"] else "REVIEW",
               p["baseband"], "Checks baseband-string consistency only.")
-          add(4, "Kernel version format", "PASS" if re.match(r"^6\\.\\d+\\.\\d+", p["kernel"]) else "REVIEW",
+          add(4, "Kernel version format", "PASS" if re.match(r"^6\.\d+\.\d+", p["kernel"]) else "REVIEW",
               p["kernel"], "Parses the supplied kernel version; no kernel code is executed.")
           add(5, "Android version supplied", "PASS" if p["android_version"].isdigit() else "REVIEW",
               p["android_version"], "Checks that an Android major version was supplied.")
           add(6, "One UI version supplied", "PASS" if bool(p["oneui"]) else "REVIEW",
               p["oneui"], "Checks that a One UI version was supplied.")
-          add(7, "Security patch date format", "PASS" if re.match(r"^\\d{4}-\\d{2}-\\d{2}$", p["security_patch"]) else "REVIEW",
+          add(7, "Security patch date format", "PASS" if re.match(r"^\d{4}-\d{2}-\d{2}$", p["security_patch"]) else "REVIEW",
               p["security_patch"], "Validates date format only; confirm it on the phone.")
           add(8, "OEM unlocking visibility", "REVIEW" if p["oem_unlocking"] == "missing" else "RECORDED",
               p["oem_unlocking"], "Records the reported UI state; absence alone does not prove why unlocking is unavailable.")
@@ -205,7 +205,7 @@ jobs:
               "- AOSP emulator results do not prove compatibility with Samsung firmware.",
               "- NOT_TESTED means no test was performed; it is not a pass or fail."
           ]
-          Path("research-report/report.md").write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+          Path("research-report/report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
           print("Created 100-item read-only research report.")
           print("No exploit or root attempts were performed.")
           PY
