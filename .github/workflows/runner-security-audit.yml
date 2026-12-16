@@ -53,7 +53,7 @@ jobs:
               printf '%s=' "$f"
               cat "$f"
             else
-              printf '%s=unavailable\\n' "$f"
+              printf '%s=unavailable\n' "$f"
             fi
           done
 
