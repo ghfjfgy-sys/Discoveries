@@ -1,0 +1,38 @@
+name: Validate MIMIC X Skills Loader
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/mimic-x-skills.sh"
+      - "MIMIC-X-SKILLS-LOADER.md"
+      - ".github/workflows/validate-mimic-x-loader.yml"
+  pull_request:
+    paths:
+      - "scripts/mimic-x-skills.sh"
+      - "MIMIC-X-SKILLS-LOADER.md"
+      - ".github/workflows/validate-mimic-x-loader.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimic-x-loader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: bash -n scripts/mimic-x-skills.sh
+      - name: Validate help output without installing packages
+        run: |
+          output="$(bash scripts/mimic-x-skills.sh help)"
+          echo "$output"
+          grep -q "MIMIC X Skills Loader" <<< "$output"
+      - name: Validate documentation
+        run: test -s MIMIC-X-SKILLS-LOADER.md
