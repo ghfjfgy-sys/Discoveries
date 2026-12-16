@@ -1,0 +1,86 @@
+name: Validate and Package MIMIC-X Skills
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".agents/skills/**"
+      - ".github/workflows/validate-mimic-x-skills.yml"
+  pull_request:
+    paths:
+      - ".agents/skills/**"
+      - ".github/workflows/validate-mimic-x-skills.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimic-x-skills-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Agent Skills and build ZIP
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import zipfile
+
+          root = Path(".agents/skills")
+          manifests = sorted(root.rglob("SKILL.md")) if root.exists() else []
+          if not manifests:
+              raise SystemExit("ERROR: no SKILL.md files found under .agents/skills")
+
+          names = set()
+          for path in manifests:
+              text = path.read_text(encoding="utf-8")
+              if not text.startswith("---\n"):
+                  raise SystemExit(f"ERROR: {path} is missing YAML front matter")
+              parts = text.split("---", 2)
+              if len(parts) < 3:
+                  raise SystemExit(f"ERROR: {path} has an unclosed front matter block")
+              front = parts[1]
+              name_match = re.search(r"(?m)^name:\s*([a-z0-9][a-z0-9-]*)\s*$", front)
+              desc_match = re.search(r"(?m)^description:\s*(\S.*)$", front)
+              if not name_match or not desc_match:
+                  raise SystemExit(f"ERROR: {path} must define name and description")
+              name = name_match.group(1)
+              if name in names:
+                  raise SystemExit(f"ERROR: duplicate skill name: {name}")
+              names.add(name)
+              if len(desc_match.group(1)) < 20:
+                  raise SystemExit(f"ERROR: description is too short in {path}")
+              if len(text.strip()) < 100:
+                  raise SystemExit(f"ERROR: skill instructions are unexpectedly short: {path}")
+              print(f"VALID: {name} ({path})")
+
+          output = Path("dist")
+          output.mkdir(exist_ok=True)
+          archive = output / "mimic-x-skills.zip"
+          with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      zf.write(path, path.relative_to(root.parent))
+          print(f"PACKAGED: {archive} ({len(manifests)} skills)")
+          PY
+
+      - name: Upload installable skill bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mimic-x-skills
+          path: dist/mimic-x-skills.zip
+          if-no-files-found: error
+          retention-days: 30
