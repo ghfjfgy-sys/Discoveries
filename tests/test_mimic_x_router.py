@@ -1,11 +1,13 @@
 import importlib.util
 import pathlib
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("mimic_x_router", ROOT / "scripts" / "mimic_x_router.py")
-router = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader
+router = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = router
 SPEC.loader.exec_module(router)
 
 
